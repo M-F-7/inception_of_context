@@ -1,0 +1,54 @@
+name: ioc
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Télécharge les modèles une seule fois (ils restent dans le volume "ollama")
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull ${QA_MODEL:-qwen2.5:3b} && ollama pull ${CODER_MODEL:-qwen2.5-coder:3b}"]
+    restart: "no"
+
+  # API FastAPI + watcher, dans le même processus (un seul client Chroma)
+  ioc:
+    build:
+      context: .
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    environment:
+      TARGET_DIR: /target
+      CHROMA_DIR: /data/chroma          # hors de la cible : le watcher ne doit pas voir ses propres écritures
+      COLLECTION: ioc
+      OLLAMA_HOST: http://ollama:11434
+      QA_MODEL: ${QA_MODEL:-qwen2.5:3b}
+      CODER_MODEL: ${CODER_MODEL:-qwen2.5-coder:3b}
+    volumes:
+      - ./demo:/target
+      - chroma:/data/chroma
+      - embed-cache:/home/app/.cache    # modèle d'embedding ONNX, téléchargé une fois
+    ports:
+      - "8000:8000"
+
+volumes:
+  ollama:
+  chroma:
+  embed-cache:
